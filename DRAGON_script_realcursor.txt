@@ -940,6 +940,8 @@ local function LoadMainUI()
     local cursorFills = {}
     local cursorConns = {}
     local oldMouseIconEnabled
+    local activeTouch            -- นิ้วที่ลูกศรกำลังตามอยู่ (กันลูกศรกระโดดตอนใช้หลายนิ้ว)
+    local cursorOffsetY = 0      -- ชดเชยตำแหน่งแนวตั้ง (ปรับได้ในเมนูถ้าลูกศรเยื้อง)
 
     -- รูปทรงลูกศร Windows ของจริง (พิกเซลอาร์ตคลาสสิก 12x19, ปลายลูกศรอยู่มุมซ้ายบน)
     --   B = ขอบดำ   W = สีเติม (ขาว/สีที่เลือก)   . = โปร่งใส
@@ -1025,7 +1027,8 @@ local function LoadMainUI()
 
     local function moveCursor(pos)
         if cursorArrow then
-            cursorArrow.Position = UDim2.fromOffset(pos.X, pos.Y)   -- ปลายลูกศร = จุดที่แตะ
+            cursorArrow.Visible = true
+            cursorArrow.Position = UDim2.fromOffset(pos.X, pos.Y + cursorOffsetY)   -- ปลายลูกศร = จุดที่แตะ
         end
     end
 
@@ -1033,7 +1036,7 @@ local function LoadMainUI()
         if not cursorGui then return end
         local r = Instance.new("Frame")
         r.AnchorPoint = Vector2.new(0.5, 0.5)
-        r.Position = UDim2.fromOffset(pos.X, pos.Y)
+        r.Position = UDim2.fromOffset(pos.X, pos.Y + cursorOffsetY)
         r.Size = UDim2.fromOffset(cursorSize * 0.5, cursorSize * 0.5)
         r.BackgroundTransparency = 1
         r.BorderSizePixel = 0
@@ -1059,6 +1062,7 @@ local function LoadMainUI()
         table.clear(cursorConns)
         if cursorGui then cursorGui:Destroy() end
         cursorGui, cursorArrow = nil, nil
+        activeTouch = nil
         table.clear(cursorFills)
         if oldMouseIconEnabled ~= nil then
             pcall(function() UserInputService.MouseIconEnabled = oldMouseIconEnabled end)
@@ -1072,9 +1076,9 @@ local function LoadMainUI()
         cursorGui = Instance.new("ScreenGui")
         cursorGui.Name = "DRAGON_Cursor"
         cursorGui.ResetOnSpawn = false
-        cursorGui.IgnoreGuiInset = false
+        cursorGui.IgnoreGuiInset = true   -- ใช้พิกัดหน้าจอจริง ตรงกับตำแหน่งนิ้ว/เมาส์
         cursorGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-        cursorGui.DisplayOrder = 1000
+        cursorGui.DisplayOrder = 2147483647   -- อยู่บนสุดเสมอ ไม่โดนเมนูบัง
         cursorGui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
 
         cursorArrow = Instance.new("Frame")
@@ -1088,9 +1092,11 @@ local function LoadMainUI()
 
         resizeCursor()
 
-        -- เริ่มที่กลางจอ (จนกว่าจะแตะ/ขยับเมาส์)
-        local vp = camera.ViewportSize
-        moveCursor(Vector2.new(vp.X / 2, vp.Y / 2))
+        -- ซ่อนไว้ก่อนจนกว่าจะแตะ/ขยับ (บนคอมโชว์ที่ตำแหน่งเมาส์เลย)
+        cursorArrow.Visible = false
+        if UserInputService.MouseEnabled then
+            pcall(function() moveCursor(UserInputService:GetMouseLocation()) end)
+        end
 
         -- ซ่อนเคอร์เซอร์เมาส์ตัวจริง (บนคอม)
         pcall(function()
@@ -1099,23 +1105,41 @@ local function LoadMainUI()
         end)
 
         table.insert(cursorConns, UserInputService.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.Touch
-                or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            local t = input.UserInputType
+            if t == Enum.UserInputType.Touch then
+                activeTouch = input   -- ตามนิ้วล่าสุดที่แตะ
                 local p = Vector2.new(input.Position.X, input.Position.Y)
+                moveCursor(p)
+                if cursorRipple then ripple(p) end
+            elseif t == Enum.UserInputType.MouseButton1 then
+                local p = UserInputService:GetMouseLocation()
                 moveCursor(p)
                 if cursorRipple then ripple(p) end
             end
         end))
 
         table.insert(cursorConns, UserInputService.InputChanged:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.Touch
-                or input.UserInputType == Enum.UserInputType.MouseMovement then
-                moveCursor(Vector2.new(input.Position.X, input.Position.Y))
+            local t = input.UserInputType
+            if t == Enum.UserInputType.Touch then
+                -- สนใจแค่นิ้วที่ตามอยู่ นิ้วอื่น (เช่น จอยสติ๊ก) ไม่ทำให้ลูกศรกระโดด
+                if input == activeTouch then
+                    moveCursor(Vector2.new(input.Position.X, input.Position.Y))
+                end
+            elseif t == Enum.UserInputType.MouseMovement then
+                moveCursor(UserInputService:GetMouseLocation())
             end
+        end))
+
+        table.insert(cursorConns, UserInputService.InputEnded:Connect(function(input)
+            if input == activeTouch then activeTouch = nil end
         end))
 
         -- สีสายรุ้งของเคอร์เซอร์
         table.insert(cursorConns, RunService.RenderStepped:Connect(function(dt)
+            -- กันเกมเปิดเมาส์จริงกลับมา (จะได้ไม่เห็นลูกศรซ้อนสองอัน)
+            if UserInputService.MouseIconEnabled then
+                pcall(function() UserInputService.MouseIconEnabled = false end)
+            end
             if cursorRainbow then
                 cursorHue = (cursorHue + dt * cursorRainbowSpeed * 0.12) % 1
                 paintCursor(Color3.fromHSV(cursorHue, 0.9, 1))
@@ -1151,6 +1175,14 @@ local function LoadMainUI()
                 cursorSize = tonumber(v) or 38
                 if cursorArrow then resizeCursor() end
             end,
+        })
+
+        InfoTab:Slider({
+            Title = "ชดเชยตำแหน่งแนวตั้ง",
+            Desc = "ถ้าลูกศรเยื้องขึ้น/ลงจากนิ้ว ปรับตรงนี้ให้ปลายลูกศรตรงจุดที่แตะ",
+            Step = 1,
+            Value = { Min = -80, Max = 80, Default = 0 },
+            Callback = function(v) cursorOffsetY = tonumber(v) or 0 end,
         })
 
         InfoTab:Colorpicker({
